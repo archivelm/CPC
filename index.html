@@ -579,6 +579,61 @@ function modalIgnorados() {
 }
 
 /* ---------- descargas ---------- */
+/* ---------- ZIP de imágenes de estados de cuenta ---------- */
+var ZIP_CRC = (function () { var t = [], c, n, k; for (n = 0; n < 256; n++) { c = n; for (k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function zipCrc32(u8) { var c = 0xFFFFFFFF; for (var i = 0; i < u8.length; i++) c = ZIP_CRC[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+/** ZIP sin compresión (los PNG ya vienen comprimidos), con nombres en UTF-8 para que se vean bien las tildes y las ñ. */
+function zipArmar(archivos) {
+  var enc = new TextEncoder(), partes = [], central = [], desde = 0, hoy = new Date();
+  var hh = (hoy.getHours() << 11) | (hoy.getMinutes() << 5) | (hoy.getSeconds() >> 1), ff = ((hoy.getFullYear() - 1980) << 9) | ((hoy.getMonth() + 1) << 5) | hoy.getDate();
+  archivos.forEach(function (f) {
+    var nom = enc.encode(f.nombre), crc = zipCrc32(f.datos), n = f.datos.length;
+    var h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true); h.setUint16(10, hh, true); h.setUint16(12, ff, true);
+    h.setUint32(14, crc, true); h.setUint32(18, n, true); h.setUint32(22, n, true); h.setUint16(26, nom.length, true); h.setUint16(28, 0, true);
+    partes.push(h.buffer, nom, f.datos);
+    var c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(10, 0, true); c.setUint16(12, hh, true); c.setUint16(14, ff, true);
+    c.setUint32(16, crc, true); c.setUint32(20, n, true); c.setUint32(24, n, true); c.setUint16(28, nom.length, true);
+    c.setUint32(42, desde, true);
+    central.push(c.buffer, nom);
+    desde += 30 + nom.length + n;
+  });
+  var tam = central.reduce(function (a, x) { return a + (x.byteLength !== undefined ? x.byteLength : x.length); }, 0);
+  var fin = new DataView(new ArrayBuffer(22));
+  fin.setUint32(0, 0x06054b50, true); fin.setUint16(8, archivos.length, true); fin.setUint16(10, archivos.length, true); fin.setUint32(12, tam, true); fin.setUint32(16, desde, true);
+  return new Blob(partes.concat(central, [fin.buffer]), { type: 'application/zip' });
+}
+/** Nombre de archivo seguro para Windows: sin \ / : * ? " < > | */
+function zipNombreSeguro(t) { return String(t || '').replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80); }
+function imagenesZip(docs) {
+  var hechos = [], fallos = [], usados = {}, abortado = false;
+  var paso = function (i) {
+    if (!$('#zpTxt')) { abortado = true; return Promise.resolve(); }   // cerró la ventana: se cancela
+    if (i >= docs.length) return Promise.resolve();
+    $('#zpTxt').textContent = 'Dibujando ' + (i + 1) + ' de ' + docs.length + '…';
+    var d = docs[i];
+    return new Promise(function (ok) { setTimeout(ok, 0); })
+      .then(function () { return dibujarImagen({ datos: {}, nombre: d.nombre }, d); })
+      .then(function (blob) { return blob.arrayBuffer(); })
+      .then(function (buf) {
+        var base = (zipNombreSeguro(d.nombreArchivo || d.nombre) || 'Afiliado') + ' - Reg ' + zipNombreSeguro(d.reg), nom = base + '.png', k = 2;
+        while (usados[nom]) nom = base + ' (' + (k++) + ').png';
+        usados[nom] = true; hechos.push({ nombre: nom, datos: new Uint8Array(buf) });
+      })
+      .catch(function () { fallos.push(d.nombreArchivo || d.nombre || d.reg); })
+      .then(function () { return paso(i + 1); });
+  };
+  return paso(0).then(function () {
+    if (abortado) return;
+    if (!hechos.length) { abrirModal('<h2>No se pudo armar el ZIP</h2><p class="sub" style="margin:0">No se pudo dibujar ninguna imagen. Intente de nuevo.</p><div class="fila" style="justify-content:flex-end"><button class="btn" onclick="cerrarModal()">Cerrar</button></div>'); return; }
+    var url = URL.createObjectURL(zipArmar(hechos)), nombre = 'Estados de cuenta - ' + hechos.length + ' afiliados - ' + hoyISO() + '.zip';
+    var a = document.createElement('a'); a.href = url; a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
+    abrirModal('<h2>ZIP listo</h2><p class="sub" style="margin:0">' + esc(nombre) + '<br>' + hechos.length + ' imágenes, una por afiliado, con su nombre y registro. Si la descarga no empezó sola, use el botón.</p>' +
+      (fallos.length ? '<div class="aviso a-amarillo"><b>No se pudieron dibujar ' + fallos.length + ':</b> ' + esc(fallos.join(', ')) + '. Márquelos y repita.</div>' : '') +
+      '<div class="fila" style="justify-content:flex-end"><button class="btn" onclick="cerrarModal()">Cerrar</button><a class="btn p" href="' + url + '" download="' + esc(nombre) + '">Descargar</a></div>');
+  });
+}
 function bajarArchivo(r, alParcial) {
   var bin = atob(r.base64), arr = new Uint8Array(bin.length);
   for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
@@ -610,7 +665,7 @@ function vAfiliados() {
     '<label class="campo" style="flex:1 1 200px">Mostrar<select id="bf"><option>Todos</option><option>Activos</option><option>Activo con plan de pago</option><option>Inactivos</option><option>Falleció</option><option>Renunció</option><option>Emérito</option><option>Sin inicio de aportes</option><option>Con defensas por cobrar</option><option>Con alertas</option></select></label></div>' +
     '<div class="fila entre" style="margin:14px 2px"><p class="sub" id="conteo" style="margin:0"></p><div class="fila">' +
     '<button type="button" class="btn chico" id="bExportar">Exportar lista (Word o PDF)</button>' +
-    '<button type="button" class="btn chico p" id="bLote">Estados de cuenta de los marcados (Word)</button></div></div>' +
+    '<button type="button" class="btn chico p" id="bLote">Estados de cuenta de los marcados (Word)</button> <button type="button" class="btn chico p" id="bLoteImg">Imágenes de los marcados (ZIP)</button></div></div>' +
     '<div class="tarjeta scroll" style="padding:6px"><table class="t"><thead><tr><th style="width:42px"><input type="checkbox" id="ckTodos" class="ck-lista" aria-label="Marcar todos los que se ven"></th><th style="width:8%">Reg.</th><th>Afiliado</th><th style="width:22%">Estado</th><th style="width:28%">Resultado</th></tr></thead><tbody id="tb"></tbody></table></div>';
   if ($('#btnNuevo')) $('#btnNuevo').addEventListener('click', function () { ir('datos', 'nuevo'); });
   var filtrados = [];
@@ -660,6 +715,14 @@ function vAfiliados() {
       elegirFormato('Estados de cuenta de los marcados', regs.length + ' estados de cuenta completos, uno por hoja, con los datos de contacto al pie (uso interno). Puede tardar un poco.', function () {
         conCarga(api('api_documentoEstadosLote', regs)).then(function (r) { bajarArchivo(r, function (faltan) { MARCADOS = {}; faltan.forEach(function (x) { MARCADOS[x] = true; }); pintar(); }); });
       }, true);
+    });
+    $('#bLoteImg').addEventListener('click', function () {
+      var regs = CACHE.lista.filter(function (a) { return MARCADOS[a.reg]; }).map(function (a) { return a.reg; });
+      if (!regs.length) { aviso('Marque al menos un afiliado con la casilla.', true); return; }
+      if (regs.length > 80) { aviso('Son ' + regs.length + '. Marque hasta 80 por vez.', true); return; }
+      abrirModal('<h2>Preparando las imágenes</h2><p class="sub" id="zpTxt" style="margin:0">Pidiendo los datos…</p><p class="sub" style="margin:6px 0 0;font-size:13px">Puede tardar un minuto. No cierre esta ventana.</p>');
+      api('api_estadosLoteDatos', regs).then(function (docs) { return imagenesZip(docs); })
+        .catch(function (e) { abrirModal('<h2>No se pudo preparar</h2><p class="sub" style="margin:0">' + esc(e.message || e) + '</p><div class="fila" style="justify-content:flex-end"><button class="btn" onclick="cerrarModal()">Cerrar</button></div>'); });
     });
     pintar(); $('#bq').focus();
   };
@@ -1289,7 +1352,7 @@ function compartir(via, F, doc) {
 }
 
 /* ---------- imagen para compartir ---------- */
-var IMG_FUENTE = 'Inter, Arial, sans-serif';
+var IMG_FUENTE = "'Times New Roman', Times, 'Liberation Serif', serif";
 function cargarImg(src) { return new Promise(function (ok) { if (!src) return ok(null); var i = new Image(); i.onload = function () { ok(i); }; i.onerror = function () { ok(null); }; i.src = src; }); }
 /** Dibuja el estado de cuenta (completo o con ajuste) como imagen vertical PNG. Devuelve una promesa con el Blob. */
 function dibujarImagen(F, doc) {
@@ -1386,7 +1449,7 @@ function dibujarImagen(F, doc) {
     if (doc.defensas.length) {
       y = h2('Lo que el Colegio le debe', y, VD);
       y = h3('Defensas por pagarle', y);
-      y = tabla(y, [{ t: 'Univ.', w: aj ? .24 : .16 }, { t: 'Fecha de la defensa', w: aj ? .52 : .60 }, { t: 'Monto', w: .24, num: 1 }],
+      y = tabla(y, [{ t: 'Univ.', w: .24 }, { t: 'Fecha de la defensa', w: .52 }, { t: 'Monto', w: .24, num: 1 }],
         doc.defensas.map(function (x) { return { c: [x.univ, aj ? String(x.fecha).replace(/^[^\d\s]+\s+(?=\d)/, '') : x.fecha, num(x.monto)], tag: x.tag }; }),
         ['', aj ? 'Se ajustará' : 'Por pagarle', num(doc.totalDef)], VD, aj);
     }
