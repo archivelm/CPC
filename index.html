@@ -2388,6 +2388,7 @@ function vDatos(reg) {
   conCarga(p).then(function (F) {
     var d = F.datos, L = F.listas, editable = tengoPermiso('afi_editar');
     var pos = (F.postgrados || []).slice();
+    pos.forEach(function (p) { p.orig = { tipo: p.tipo, nombre: p.nombre }; });
     var completo = 0, total = 0, faltan = [];
     SECCIONES.forEach(function (s) { s[1].forEach(function (f) { if (f[2]) return; total++; if (d[f[0]] === null || d[f[0]] === undefined || d[f[0]] === '') faltan.push(f[0]); else completo++; }); });
     DOCUMENTOS.forEach(function (x) { total++; if (NEG.indexOf(d[x[1]]) >= 0) faltan.push(x[1]); else completo++; });
@@ -2418,6 +2419,7 @@ function vDatos(reg) {
       '<div style="display:flex;flex-direction:column;gap:10px">' + (editable ? '<button class="btn v" id="bGuardar">Guardar cambios</button>' : '') +
       (editable && !nuevo ? '<button class="btn" data-subir="foto">Subir o cambiar foto</button>' : '') + (!nuevo ? '<button class="btn" id="bArch">Ver archivos</button>' : '') + '</div></div>' +
       '<div class="grid2" style="margin-top:18px">' + secciones + '</div>' +
+      (nuevo ? '<div class="aviso a-amarillo" style="margin-top:18px"><b>Para subir archivos o fotos, primero guarde el afiliado.</b> Complete lo que tenga y pulse «Guardar cambios». Al guardarse recibe su número de registro y se crea su carpeta. Después podrá subir archivos, fotos y documentos de postgrados.</div>' : '') +
       '<section class="tarjeta" style="margin-top:18px"><h2>Documentación entregada</h2><div class="grid4" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr))">' + docs + '</div>' +
       (editable && !nuevo ? '<div style="margin-top:12px"><button class="btn chico" data-subir="otro">Subir otro documento</button></div>' : '') + '</section>' +
       '<section class="tarjeta" style="margin-top:18px"><div class="fila entre"><h2 style="margin:0">Postgrados</h2>' + (editable ? '<button class="btn chico p" id="bPos">+ Agregar postgrado</button>' : '') + '</div><div id="listaPos" style="margin-top:12px"></div></section>' +
@@ -2430,9 +2432,16 @@ function vDatos(reg) {
           '<label class="campo" style="flex:2 1 240px">Nombre del programa<input data-p="' + i + '" data-c="nombre" value="' + esc(p.nombre) + '"' + (editable ? '' : ' disabled') + '></label>' +
           '<label class="campo" style="flex:1 1 150px">Institución<input data-p="' + i + '" data-c="institucion" value="' + esc(p.institucion) + '"' + (editable ? '' : ' disabled') + '></label>' +
           '<label class="campo" style="flex:0 1 90px">Año<input data-p="' + i + '" data-c="anio" value="' + esc(p.anio) + '"' + (editable ? '' : ' disabled') + '></label>' +
-          (editable ? '<button class="btn chico r" data-quitar="' + i + '" aria-label="Quitar postgrado">Quitar</button>' : '') + '</div>';
+          (editable ? '<button class="btn chico r" data-quitar="' + i + '" aria-label="Quitar postgrado">Quitar</button>' : '') +
+          (function () {
+            var ok = !nuevo && p.orig && p.orig.tipo === p.tipo && p.orig.nombre === p.nombre && String(p.nombre || '').trim();
+            var estado = p.adjunto && ok ? '<span class="chip c-verde">Adjunto: sí</span> ' : '';
+            if (!editable) return estado ? '<div style="flex:1 1 100%">' + estado + '</div>' : '';
+            return '<div style="flex:1 1 100%;display:flex;gap:10px;align-items:center;flex-wrap:wrap">' + estado + (ok ? '<button type="button" class="btn chico" data-adj="' + i + '">' + (p.adjunto ? 'Cambiar documento' : 'Adjuntar documento') + '</button>' : '<span class="sub" style="margin:0;font-size:13px">Para adjuntar un documento, primero escriba el nombre y pulse «Guardar cambios».</span>') + '</div>';
+          })() + '</div>';
       }).join('') : '<p class="vacio">Sin postgrados registrados.</p>';
       $$('#listaPos [data-p]').forEach(function (el) { el.addEventListener('input', function () { pos[+el.dataset.p][el.dataset.c] = el.value; }); el.addEventListener('change', function () { pos[+el.dataset.p][el.dataset.c] = el.value; }); });
+      $$('#listaPos [data-adj]').forEach(function (b) { b.addEventListener('click', function () { adjPos = +b.dataset.adj; $('#fArchivo').accept = ''; $('#fArchivo').click(); }); });
       $$('#listaPos [data-quitar]').forEach(function (b) { b.addEventListener('click', function () { pos.splice(+b.dataset.quitar, 1); pintarPos(); }); });
     };
     pintarPos();
@@ -2454,15 +2463,20 @@ function vDatos(reg) {
         if ($('#mSubir')) $('#mSubir').addEventListener('click', function () { cerrarModal(); tipoSubir = 'otro'; $('#fArchivo').accept = ''; $('#fArchivo').click(); });
       });
     });
-    var tipoSubir = null;
+    var tipoSubir = null, adjPos = null;
     $$('[data-subir]').forEach(function (b) { b.addEventListener('click', function () { tipoSubir = b.dataset.subir; $('#fArchivo').accept = tipoSubir === 'foto' ? 'image/*' : ''; $('#fArchivo').click(); }); });
     $('#fArchivo').addEventListener('change', function () {
       var f = this.files[0]; this.value = '';
+      var dePos = adjPos; adjPos = null;
       if (!f) return;
       if (f.size > 20 * 1024 * 1024) { aviso('El archivo pesa más de 20 MB.', true); return; }
       var rd = new FileReader();
       rd.onload = function () {
         var b64 = String(rd.result).split(',')[1];
+        if (dePos !== null && pos[dePos]) {
+          conCarga(api('api_subirPostgrado', reg, pos[dePos].tipo, pos[dePos].nombre, f.name, f.type, b64)).then(function (r) { olvidarCache(); aviso('Documento guardado: ' + r.nombre); vDatos(reg); });
+          return;
+        }
         conCarga(api('api_subirArchivo', reg, tipoSubir, f.name, f.type, b64)).then(function (r) { olvidarCache(); aviso('Archivo guardado: ' + r.nombre); vDatos(reg); });
       };
       rd.readAsDataURL(f);
