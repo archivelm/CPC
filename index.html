@@ -981,16 +981,15 @@ function armarDocumento(F) {
   var usoAp = Math.min(saldoSel, faltaAp), usoOt = Math.min(saldoSel - usoAp, faltaOt), remSaldo = saldoSel - usoAp - usoOt;
   var neto = montoDef + saldoSel - montoAp - montoOt;
   // lo que sobra: si viene solo del saldo a favor, por defecto sigue como saldo; si sobra de las defensas, por defecto se entrega
-  var destino = AJ.destino || (neto - remSaldo > 0 ? 'entregar' : 'saldo');
-  // si todavía queda deuda después del ajuste, lo que sobra no se entrega: queda como saldo a favor para sus próximos pagos
-  var deudaQueda = montoApPend + montoOtPend, destinoFijo = neto > 0 && deudaQueda > 0;
-  if (destinoFijo) destino = 'saldo';
+  var deudaQueda = montoApPend + montoOtPend;
+  var destino = AJ.destino || (deudaQueda > 0 ? 'saldo' : (neto - remSaldo > 0 ? 'entregar' : 'saldo'));
+  // si todavía queda deuda, por defecto lo que sobra queda como saldo a favor, pero se puede elegir que se le pague
   var doc = {
     completo: completo, nombre: ((d['Grado académico'] || '') + ' ' + F.nombre).trim(), reg: d['Reg.'],
     aportesDesde: d['Inicio de aportes'] ? MESES[+String(d['Inicio de aportes']).split('-')[1] - 1] + ' de ' + String(d['Inicio de aportes']).slice(0, 4) : '',
     alDia: c.alDiaHasta ? MESES[+String(c.alDiaHasta).split('-')[1] - 1] + ' de ' + String(c.alDiaHasta).slice(0, 4) : '',
     cuota: cuota, aportes: aportes, otras: otras, defensas: defensas, saldoFavor: saldoDisp, saldoTag: saldoSel ? tagSi : tagNo,
-    saldoSel: saldoSel, usoAp: usoAp, usoOt: usoOt, remSaldo: remSaldo, destino: destino, destinoFijo: destinoFijo,
+    saldoSel: saldoSel, usoAp: usoAp, usoOt: usoOt, remSaldo: remSaldo, destino: destino,
     montoAp: montoAp, montoOt: montoOt, montoDef: montoDef, nMeses: AJ.meses, nAdel: nAdel, nDef: nDef, rango: rangoTexto(sel),
     totalAportes: completo ? n0(c.deudaAportes) : montoAp, totalOtras: completo ? n0(c.otrasTotal) : montoOt, totalDef: completo ? n0(c.defensasTotal) : montoDef,
     neto: neto, pendDebe: montoApPend + montoOtPend, pendDef: montoDefPend,
@@ -1010,7 +1009,7 @@ function armarDocumento(F) {
     doc.titulo = 'Estado de cuenta con ajuste';
     doc.lineas = [['Aportes (' + AJ.meses + (AJ.meses === 1 ? ' mes' : ' meses') + ')', bs(montoAp)], ['Otras deudas', bs(montoOt)], ['Menos defensas (' + nDef + ')', '- ' + bs(montoDef)]];
     if (saldoSel) doc.lineas.push(['Menos saldo a favor', '- ' + bs(saldoSel)]);
-    if (neto > 0) { doc.final = 'Sobran a su favor ' + bs(neto); doc.finalTipo = 'paga'; doc.nota = destinoFijo ? 'Le queda un saldo a favor de ' + bs(neto) + ' para sus próximos pagos.' : doc.destino === 'saldo' ? 'Los ' + bs(neto) + ' quedan como saldo a favor para sus próximos pagos.' : 'Los ' + bs(neto) + ' se le entregan en efectivo o por depósito.'; }
+    if (neto > 0) { doc.final = destino === 'entregar' && deudaQueda > 0 ? 'El Colegio le pagará ' + bs(neto) : 'Sobran a su favor ' + bs(neto); doc.finalTipo = 'paga'; doc.nota = doc.destino === 'saldo' ? 'Los ' + bs(neto) + ' quedan como saldo a favor para sus próximos pagos.' : 'Los ' + bs(neto) + ' se le entregan en efectivo o por depósito.' + (deudaQueda > 0 ? ' Sigue pendiente ' + bs(deudaQueda) + ', que no se cobra en este ajuste.' : ''); }
     else if (neto < 0) { doc.final = 'Debe pagar ' + bs(-neto); doc.finalTipo = 'debe'; doc.nota = sel.length ? 'Con este pago queda al día hasta ' + MESES[sel[sel.length - 1].mes] + ' de ' + sel[sel.length - 1].anio + '.' : ''; }
     else { doc.final = 'Queda en cero'; doc.finalTipo = 'aldia'; doc.nota = ''; }
     var sobranteSaldo = neto > 0 && destino === 'saldo' ? neto : 0;
@@ -1158,8 +1157,7 @@ function htmlArmar(F, doc) {
     '<div class="fila entre"><span>Menos defensas (' + doc.nDef + ')</span><b>- ' + bs(doc.montoDef) + '</b></div>' +
     (doc.saldoSel ? '<div class="fila entre"><span>Menos saldo a favor</span><b>- ' + bs(doc.saldoSel) + '</b></div>' : '') +
     '<div class="fila entre" style="border-top:2px solid var(--az);padding-top:6px;font-size:18px;font-weight:800;color:' + colRes + '"><span>' + (neto > 0 ? 'Sobran a favor del afiliado' : (neto < 0 ? 'El afiliado paga' : 'Queda en cero')) + '</span><span>' + bs(Math.abs(neto)) + '</span></div></div>' +
-    (neto > 0 && doc.destinoFijo ? '<div class="aviso a-azul" style="margin-top:12px;font-weight:400">Como todavía debe ' + bs(doc.pendDebe) + ', los <b>' + bs(neto) + '</b> que sobran quedan como <b>saldo a favor para sus próximos pagos</b>.</div>' : '') +
-    (neto > 0 && !doc.destinoFijo ? '<b style="display:block;margin-top:12px">¿Qué se hace con lo que sobra?</b><div class="lista-sel">' +
+    (neto > 0 ? '<b style="display:block;margin-top:12px">¿Qué se hace con lo que sobra?</b><div class="lista-sel">' +
       '<button type="button" class="caja-sel radio' + (doc.destino === 'entregar' ? ' on' : '') + '" data-dest="entregar"><span class="cs-ck">' + (doc.destino === 'entregar' ? '●' : '') + '</span><span style="flex:1"><b>Se le entrega o deposita</b></span></button>' +
       '<button type="button" class="caja-sel radio' + (doc.destino === 'saldo' ? ' on' : '') + '" data-dest="saldo"><span class="cs-ck">' + (doc.destino === 'saldo' ? '●' : '') + '</span><span style="flex:1"><b>Queda como saldo a favor</b></span></button></div>' : '') +
     '<p class="sub" style="margin:10px 0 0;font-size:13px">Al compartir o descargar el PDF se envía este ajuste.</p>' +
